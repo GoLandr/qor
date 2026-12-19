@@ -1,33 +1,38 @@
-'use strict';
+"use strict";
 
-var gulp = require('gulp');
-var babel = require("gulp-babel");
-var eslint = require('gulp-eslint');
-var plugins = require('gulp-load-plugins')();
+let gulp = require("gulp"),
+  babel = require("gulp-babel"),
+  plumber = require("gulp-plumber"),
+  cleanCSS = require("gulp-clean-css"),
+  concat = require("gulp-concat"),
+  sass = require("gulp-sass"),
+  uglify = require("gulp-uglify"),
+  fs = require("fs"),
+  path = require("path"),
+  es = require("event-stream"),
+  rename = require("gulp-rename");
 
-var fs = require('fs');
-var path = require('path');
-var es = require('event-stream');
-var rename = require('gulp-rename');
+let moduleName = (function() {
+  let args = process.argv,
+    length = args.length,
+    i = 0,
+    name,
+    subName,
+    useSubName;
 
-var moduleName = (function () {
-    var args = process.argv;
-    var length = args.length;
-    var i = 0;
-    var name;
-    var subName;
-
-    while (i++ < length) {
-        if ((/^--+(\w+)/i).test(args[i])) {
-            name = args[i].split('--')[1];
-            subName = args[i].split('--')[2];
-            break;
-        }
+  while (i++ < length) {
+    if (/^--+(\w+)/i.test(args[i])) {
+      name = args[i].split("--")[1];
+      subName = args[i].split("--")[2];
+      useSubName = args[i].split("--")[3];
+      break;
     }
-    return {
-        'name': name,
-        'subName': subName
-    };
+  }
+  return {
+    name: name,
+    subName: subName,
+    useSubName: useSubName,
+  };
 })();
 
 // Admin Module
@@ -37,90 +42,139 @@ var moduleName = (function () {
 // -----------------------------------------------------------------------------
 
 function adminTasks() {
-    var pathto = function (file) {
-        return ('../admin/views/assets/' + file);
-    };
-    var scripts = {
-        src: pathto('javascripts/app/*.js'),
-        dest: pathto('javascripts'),
-        qor: pathto('javascripts/qor/*.js'),
-        qorInit: pathto('javascripts/qor/qor-config.js'),
-        all: [
-            'gulpfile.js',
-            pathto('javascripts/qor/*.js')
-        ]
-    };
-    var styles = {
-        src: pathto('stylesheets/scss/{app,qor}.scss'),
-        dest: pathto('stylesheets'),
-        vendors: pathto('stylesheets/vendors'),
-        main: pathto('stylesheets/{qor,app}.css'),
-        scss: pathto('stylesheets/scss/**/*.scss')
-    };
+  let pathto = function(file) {
+    return "../admin/views/assets/" + file;
+  };
+  let scripts = {
+    src: pathto("javascripts/app/*.js"),
+    dest: pathto("javascripts"),
+    qor: pathto("javascripts/qor/*.js"),
+    qorInit: pathto("javascripts/qor/qor-config.js"),
+    qorCommon: pathto("javascripts/qor/qor-common.js"),
+    qorAdmin: [pathto("javascripts/qor.js"), pathto("javascripts/app.js")],
+    all: ["gulpfile.js", pathto("javascripts/qor/*.js")],
+  };
+  let styles = {
+    src: pathto("stylesheets/scss/{app,qor}.scss"),
+    dest: pathto("stylesheets"),
+    vendors: pathto("stylesheets/vendors"),
+    main: pathto("stylesheets/{qor,app}.css"),
+    qorAdmin: [
+      pathto("stylesheets/vendors.css"),
+      pathto("stylesheets/qor.css"),
+      pathto("stylesheets/app.css"),
+    ],
+    scss: pathto("stylesheets/scss/**/*.scss"),
+  };
 
-    gulp.task('qor', function () {
-        return gulp.src([scripts.qorInit, scripts.qor])
-            .pipe(plugins.concat('qor.js'))
-            .pipe(plugins.uglify())
-            .pipe(gulp.dest(scripts.dest));
+  gulp.task("qor", function() {
+    return gulp
+      .src([scripts.qorInit, scripts.qorCommon, scripts.qor])
+      .pipe(plumber())
+      .pipe(concat("qor.js"))
+      .pipe(uglify())
+      .pipe(gulp.dest(scripts.dest));
+  });
+
+  gulp.task(
+    "js",
+    gulp.series("qor", function() {
+      return gulp
+        .src(scripts.src)
+        .pipe(plumber())
+        .pipe(concat("app.js"))
+        .pipe(uglify())
+        .pipe(gulp.dest(scripts.dest));
+    })
+  );
+
+  gulp.task("qor+", function() {
+    return gulp
+      .src([scripts.qorInit, scripts.qorCommon, scripts.qor])
+      .pipe(plumber())
+      .pipe(
+        babel({
+          presets: ["@babel/env"],
+        })
+      )
+      .pipe(concat("qor.js"))
+      .pipe(uglify())
+      .pipe(gulp.dest(scripts.dest));
+  });
+
+  gulp.task("js+", function() {
+    return gulp
+      .src(scripts.src)
+      .pipe(plumber())
+      .pipe(
+        babel({
+          presets: ["@babel/env"],
+        })
+      )
+      .pipe(concat("app.js"))
+      .pipe(uglify())
+      .pipe(gulp.dest(scripts.dest));
+  });
+
+  gulp.task("sass", function() {
+    return gulp
+      .src(styles.src)
+      .pipe(plumber())
+      .pipe(sass().on("error", sass.logError))
+      .pipe(gulp.dest(styles.dest));
+  });
+
+  gulp.task(
+    "css",
+    gulp.series("sass", function() {
+      return gulp
+        .src(styles.main)
+        .pipe(plumber())
+        .pipe(cleanCSS())
+        .pipe(gulp.dest(styles.dest));
+    })
+  );
+
+  gulp.task("release_js", function() {
+    return gulp
+      .src(scripts.qorAdmin)
+      .pipe(concat("qor_admin_default.js"))
+      .pipe(gulp.dest(scripts.dest));
+  });
+
+  gulp.task("release_css", function() {
+    return gulp
+      .src(styles.qorAdmin)
+      .pipe(concat("qor_admin_default.css"))
+      .pipe(gulp.dest(styles.dest));
+  });
+
+  gulp.task(
+    "release",
+    gulp.series("qor+", "js+", "css", "release_js", "release_css")
+  );
+
+  let watcher = gulp.task("watch", function() {
+    let watch_qor = gulp.watch(scripts.qor, gulp.series("qor+")),
+      watch_js = gulp.watch(scripts.src, gulp.series("js+")),
+      watch_css = gulp.watch(styles.scss, gulp.series("css"));
+
+    gulp.watch(styles.qorAdmin, gulp.series("release_css"));
+    gulp.watch(scripts.qorAdmin, gulp.series("release_js"));
+
+    watch_qor.on("change", function(path, stats) {
+      console.log(":==> File " + path + " was changed, running tasks...");
     });
-
-    gulp.task('js', ['qor'], function () {
-        return gulp.src(scripts.src)
-            .pipe(eslint({ configFile: '.eslintrc' }))
-            .pipe(plugins.concat('app.js'))
-            .pipe(plugins.uglify())
-            .pipe(gulp.dest(scripts.dest));
+    watch_js.on("change", function(path, stats) {
+      console.log(":==> File " + path + " was changed, running tasks...");
     });
-
-    gulp.task('qor+', function () {
-        return gulp.src([scripts.qorInit, scripts.qor])
-            .pipe(eslint({ configFile: '.eslintrc' }))
-            .pipe(babel({
-                presets: ['es2015']
-            }))
-            .pipe(eslint.format())
-            .pipe(plugins.concat('qor.js'))
-            .pipe(plugins.uglify())
-            .pipe(gulp.dest(scripts.dest));
+    watch_css.on("change", function(path, stats) {
+      console.log(":==> File " + path + " was changed, running tasks...");
     });
+  });
 
-    gulp.task('js+', function () {
-        return gulp.src(scripts.src)
-            .pipe(babel({
-                presets: ['es2015']
-            }))
-            .pipe(eslint.format())
-            .pipe(plugins.concat('app.js'))
-            .pipe(plugins.uglify())
-            .pipe(gulp.dest(scripts.dest));
-    });
-
-    gulp.task('sass', function () {
-        return gulp.src(styles.src)
-            .pipe(plugins.sass())
-            .pipe(gulp.dest(styles.dest));
-    });
-
-    gulp.task('css', ['sass'], function () {
-        return gulp.src(styles.main)
-            .pipe(plugins.autoprefixer())
-            .pipe(plugins.csscomb())
-            .pipe(plugins.minifyCss())
-            .pipe(gulp.dest(styles.dest));
-    });
-
-    gulp.task('watch', function () {
-        gulp.watch(scripts.qor, ['qor+']);
-        gulp.watch(scripts.src, ['js+']);
-        gulp.watch(styles.scss, ['css']);
-    });
-
-    gulp.task('release', ['qor+', 'js+', 'css']);
-
-    gulp.task('default', ['watch']);
+  gulp.task("default", gulp.series("watch"));
 }
-
 
 // -----------------------------------------------------------------------------
 // Other Modules
@@ -146,124 +200,255 @@ function adminTasks() {
 // example: worker module inline_edit subModule:
 // gulp --worker--inline_edit
 //
+// gulp --media--media_library--true
+//
 // -----------------------------------------------------------------------------
 
 function moduleTasks(moduleNames) {
-    var moduleName = moduleNames.name;
-    var subModuleName = moduleNames.subName;
+  let moduleName = moduleNames.name,
+    subModuleName = moduleNames.subName,
+    useSubName = moduleNames.useSubName;
 
-    var pathto = function (file) {
-        if (moduleName && subModuleName) {
-            if (subModuleName == 'admin') {
-                return '../' + moduleName + '/views/assets/' + file;
-            } else if (subModuleName == 'enterprise') {
-                return '../../../enterprise.getqor.com/' + moduleName + '/views/themes/' + moduleName + '/assets/' + file;
-            } else {
-                return '../' + moduleName + '/' + subModuleName + '/views/themes/' + moduleName + '/assets/' + file;
-            }
-
+  let pathto = function(file) {
+    if (moduleName && subModuleName) {
+      if (subModuleName == "admin") {
+        return "../" + moduleName + "/views/assets/" + file;
+      } else if (subModuleName == "enterprise") {
+        return (
+          "../../../enterprise.getqor.com/" +
+          moduleName +
+          "/views/themes/" +
+          moduleName +
+          "/assets/" +
+          file
+        );
+      } else if (useSubName) {
+        if (useSubName == "admin") {
+          return (
+            "../" + moduleName + "/" + subModuleName + "/views/assets/" + file
+          );
+        } else {
+          return (
+            "../" +
+            moduleName +
+            "/" +
+            subModuleName +
+            "/views/themes/" +
+            subModuleName +
+            "/assets/" +
+            file
+          );
         }
-        return '../' + moduleName + '/views/themes/' + moduleName + '/assets/' + file;
-    };
-
-    var scripts = {
-        src: pathto('javascripts/'),
-        watch: pathto('javascripts/**/*.js')
-    };
-    var styles = {
-        src: pathto('stylesheets/'),
-        watch: pathto('stylesheets/**/*.scss')
-    };
-
-    function getFolders(dir) {
-        return fs.readdirSync(dir).filter(function (file) {
-            return fs.statSync(path.join(dir, file)).isDirectory();
-        })
+      } else {
+        return (
+          "../" +
+          moduleName +
+          "/" +
+          subModuleName +
+          "/views/themes/" +
+          moduleName +
+          "/assets/" +
+          file
+        );
+      }
     }
+    return (
+      "../" + moduleName + "/views/themes/" + moduleName + "/assets/" + file
+    );
+  };
 
-    gulp.task('js', function () {
-        var scriptPath = scripts.src;
-        var folders = getFolders(scriptPath);
-        var task = folders.map(function (folder) {
+  let scripts = {
+    src: pathto("javascripts/"),
+    watch: pathto("javascripts/**/*.js"),
+  };
+  let styles = {
+    src: pathto("stylesheets/"),
+    watch: pathto("stylesheets/**/*.scss"),
+  };
 
-            return gulp.src(path.join(scriptPath, folder, '/*.js'))
-                .pipe(eslint({ configFile: '.eslintrc' }))
-                .pipe(babel({
-                    presets: ['es2015']
-                }))
-                .pipe(eslint.format())
-                .pipe(plugins.concat(folder + '.js'))
-                .pipe(plugins.uglify({ drop_debugger: false }))
-                .pipe(gulp.dest(scriptPath));
-        });
+  function getFolders(dir) {
+    return fs.readdirSync(dir).filter(function(file) {
+      return fs.statSync(path.join(dir, file)).isDirectory();
+    });
+  }
 
-        return es.concat.apply(null, task);
+  gulp.task("js", function() {
+    let scriptPath = scripts.src,
+      folders = getFolders(scriptPath);
 
+    let task = folders.map(function(folder) {
+      return gulp
+        .src(path.join(scriptPath, folder, "/*.js"))
+        .pipe(plumber())
+        .pipe(
+          babel({
+            presets: ["@babel/env"],
+          })
+        )
+        .pipe(concat(folder + ".js"))
+        .pipe(uglify())
+        .pipe(gulp.dest(scriptPath));
     });
 
-    gulp.task('css', function () {
+    return es.concat.apply(null, task);
+  });
 
-        var stylePath = styles.src;
-        var folders = getFolders(stylePath);
-        var task = folders.map(function (folder) {
+  gulp.task("css", function() {
+    let stylePath = styles.src,
+      folders = getFolders(stylePath);
 
-            return gulp.src(path.join(stylePath, folder, '/*.scss'))
-
-            .pipe(plugins.sass({ outputStyle: 'compressed' }))
-                .pipe(plugins.minifyCss())
-                .pipe(rename(folder + '.css'))
-                .pipe(gulp.dest(stylePath))
-        });
-
-        return es.concat.apply(null, task);
-
+    let task = folders.map(function(folder) {
+      return gulp
+        .src(path.join(stylePath, folder, "/*.scss"))
+        .pipe(plumber())
+        .pipe(
+          plugins
+            .sass({
+              outputStyle: "compressed",
+            })
+            .on("error", sass.logError)
+        )
+        .pipe(cleanCSS())
+        .pipe(rename(folder + ".css"))
+        .pipe(gulp.dest(stylePath));
     });
 
-    gulp.task('watch', function () {
-        gulp.watch(scripts.watch, ['js']);
-        gulp.watch(styles.watch, ['css']);
-    });
+    return es.concat.apply(null, task);
+  });
 
-    gulp.task('default', ['watch']);
-    gulp.task('release', ['js', 'css']);
+  gulp.task("watch", function() {
+    let moduleScript = gulp.watch(
+      scripts.watch,
+      { debounceDelay: 2000 },
+      gulp.series("js")
+    );
+    gulp.watch(styles.watch, gulp.series("css"));
+
+    moduleScript.on("change", function(event) {
+      console.log(
+        ":==> File " + event.path + " was " + event.type + ", running tasks..."
+      );
+    });
+  });
+
+  gulp.task("default", gulp.series("watch"));
+  gulp.task("release", gulp.series("js", "css"));
 }
-
 
 // Init
 // -----------------------------------------------------------------------------
 
 if (moduleName.name) {
-    var taskPath = moduleName.name + '/views/themes/' + moduleName.name + '/assets/';
-    var runModuleName = 'Running "' + moduleName.name + '" module task in "' + taskPath + '"...';
+  let taskPath =
+      moduleName.name + "/views/themes/" + moduleName.name + "/assets/",
+    runModuleName =
+      'Running "' + moduleName.name + '" module task in "' + taskPath + '"...';
 
-    if (moduleName.subName) {
-        if (moduleName.subName == 'admin') {
-            taskPath = moduleName.name + '/views/assets/';
-            runModuleName = 'Running "' + moduleName.name + '" module task in "' + taskPath + '"...';
-        } else if (moduleName.subName == 'enterprise') {
-            taskPath = '../../../enterprise.getqor.com/' + moduleName.name + '/views/themes/' + moduleName.name + '/assets/';
-            runModuleName = 'Running "' + moduleName.name + '" module task in "' + taskPath + '"...';
-        } else {
-            taskPath = moduleName.name + '/' + moduleName.subName + '/views/themes/' + moduleName.name + '/assets/';
-            runModuleName = 'Running "' + moduleName.name + ' > ' + moduleName.subName + '" module task in "' + taskPath + '"...';
-        }
+  if (moduleName.subName) {
+    if (moduleName.subName == "admin") {
+      taskPath = moduleName.name + "/views/assets/";
+      runModuleName =
+        'Running "' +
+        moduleName.name +
+        '" module task in "' +
+        taskPath +
+        '"...';
+    } else if (moduleName.subName == "enterprise") {
+      taskPath =
+        "../../../enterprise.getqor.com/" +
+        moduleName.name +
+        "/views/themes/" +
+        moduleName.name +
+        "/assets/";
+      runModuleName =
+        'Running "' +
+        moduleName.name +
+        '" module task in "' +
+        taskPath +
+        '"...';
+    } else if (moduleName.useSubName) {
+      if (moduleName.useSubName == "admin") {
+        taskPath =
+          moduleName.name + "/" + moduleName.subName + "/views/assets/";
+      } else {
+        taskPath =
+          moduleName.name +
+          "/" +
+          moduleName.subName +
+          "/views/themes/" +
+          moduleName.subName +
+          "/assets/";
+      }
+
+      runModuleName =
+        'Running "' +
+        moduleName.name +
+        " > " +
+        moduleName.subName +
+        '" module task in "' +
+        taskPath +
+        '"...';
+    } else {
+      taskPath =
+        moduleName.name +
+        "/" +
+        moduleName.subName +
+        "/views/themes/" +
+        moduleName.name +
+        "/assets/";
+      runModuleName =
+        'Running "' +
+        moduleName.name +
+        " > " +
+        moduleName.subName +
+        '" module task in "' +
+        taskPath +
+        '"...';
     }
-    console.log(runModuleName);
-    moduleTasks(moduleName);
+  }
+  console.log(runModuleName);
+  moduleTasks(moduleName);
 } else {
-    console.log('Running "admin" module task in "admin/views/assets/"...');
-    adminTasks();
+  console.log('Running "admin" module task in "admin/views/assets/"...');
+  adminTasks();
 }
 
 // Task for compress js and css vendor assets
-gulp.task('combineJavaScriptVendor', function () {
-    return gulp.src(['!../admin/views/assets/javascripts/vendors/jquery.min.js', '../admin/views/assets/javascripts/vendors/*.js'])
-        .pipe(plugins.concat('vendors.js'))
-        .pipe(gulp.dest('../admin/views/assets/javascripts'));
+gulp.task("combineJavaScriptVendor", function() {
+  return gulp
+    .src([
+      "!../admin/views/assets/javascripts/vendors/jquery.min.js",
+      "../admin/views/assets/javascripts/vendors/*.js",
+    ])
+    .pipe(concat("vendors.js"))
+    .pipe(gulp.dest("../admin/views/assets/javascripts"));
 });
 
-gulp.task('compressCSSVendor', function () {
-    return gulp.src('../admin/views/assets/stylesheets/vendors/*.css')
-        .pipe(plugins.concat('vendors.css'))
-        .pipe(gulp.dest('../admin/views/assets/stylesheets'));
+gulp.task("compressCSSVendor", function() {
+  return gulp
+    .src("../admin/views/assets/stylesheets/vendors/*.css")
+    .pipe(concat("vendors.css"))
+    .pipe(gulp.dest("../admin/views/assets/stylesheets"));
+});
+
+gulp.task("combineDatetimePicker", function() {
+  return gulp
+    .src([
+      "../admin/views/assets/javascripts/qor/qor-config.js",
+      "../admin/views/assets/javascripts/qor/qor-material.js",
+      "../admin/views/assets/javascripts/qor/qor-modal.js",
+      "../admin/views/assets/javascripts/qor/datepicker.js",
+      "../admin/views/assets/javascripts/qor/qor-datepicker.js",
+      "../admin/views/assets/javascripts/qor/qor-timepicker.js",
+    ])
+    .pipe(plumber())
+    .pipe(
+      babel({
+        presets: ["@babel/env"],
+      })
+    )
+
+    .pipe(concat("datetimepicker.js"))
+    .pipe(uglify())
+    .pipe(gulp.dest("../admin/views/assets/javascripts"));
 });
